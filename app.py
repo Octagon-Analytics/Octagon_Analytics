@@ -34,13 +34,14 @@ def render_predictor(data):
         fighter_a = left.selectbox("Fighter A", names, index=default_a)
         fighter_b = right.selectbox("Fighter B", names, index=default_b)
         fight_date = date_col.date_input("Hypothetical fight date", value=pd.Timestamp.today().date())
+        scheduled_rounds = st.selectbox("Scheduled rounds",[3, 5],)
         st.form_submit_button("Predict matchup", type="primary", use_container_width=True)
 
     if fighter_a == fighter_b:
         st.warning("Select two different fighters to make a prediction.")
         return
 
-    prediction = predict_matchup(fighter_a, fighter_b, fight_date)
+    prediction = predict_matchup(fighter_a, fighter_b, fight_date, scheduled_rounds)
     st.subheader(f"{fighter_a} vs. {fighter_b}")
     models = st.tabs(["Logistic regression", "Gradient boosting"])
     for tab, model_name in zip(models, ["Logistic regression", "Gradient boosting"]):
@@ -52,17 +53,25 @@ def render_predictor(data):
             b.metric(fighter_b, f"{1 - probability:.1%}", "win probability")
             st.progress(int(probability * 100), text=f"{fighter_a}: {probability:.1%} | {fighter_b}: {1-probability:.1%}")
             description = (
-                "A regularized linear probability model. It is easier to explain and is a useful benchmark."
+                "A regularized classifier that estimates win probabilities from pre-fight features."
                 if model_name == "Logistic regression" else
                 "An ensemble of shallow decision trees. It can model nonlinear relationships and feature interactions."
             )
             st.caption(description)
 
     st.subheader("Pre-fight matchup profile")
+    st.write(
+        "Stance matchup:",
+        prediction["a"]["stance"],
+        "vs",
+        prediction["b"]["stance"],
+    )
+    st.write("Scheduled rounds:", scheduled_rounds)
     labels = {
         "pre_bouts": "UFC bouts", "pre_win_pct": "Smoothed UFC win rate", "last_3_win_pct": "Last 3 fight win rate",
-        "age": "Age", "height_inches": "Height (in.)", "reach_inches": "Reach (in.)", "weight_lbs": "Listed weight (lb.)",
-        "pre_sig_str_landed_avg": "Avg. significant strikes landed", "pre_td_landed_avg": "Avg. takedowns landed",
+        "age": "Age", "height_inches": "Height (in.)", "reach_inches": "Reach (in.)", "pre_knockdowns_avg": "Avg. knockdowns", 
+        "days_since_last_fight": "Days since last fight", "strikes_absorbed_per_minute": "Significant strikes absorbed per minute", 
+        "takedown_defense_pct": "Takedown defense (%)", "pre_sig_str_landed_avg": "Avg. significant strikes landed", "pre_td_landed_avg": "Avg. takedowns landed",
         "pre_sub_att_avg": "Avg. submission attempts", "pre_ctrl_seconds_avg": "Avg. control time (sec.)",
     }
     comparison = pd.DataFrame({
