@@ -80,9 +80,9 @@ def matchup_predictor():
     st.title("Interactive matchup predictor");st.caption("All five questions use the selected fighters and only data from before the selected date.")
     names=data["names"].name.tolist();ia=names.index("Islam Makhachev") if "Islam Makhachev" in names else 0;ib=names.index("Charles Oliveira") if "Charles Oliveira" in names else 1
     with st.form("matchup"):
-        left,right,date=st.columns([1,1,.75]);a=left.selectbox("Fighter A",names,index=ia);b=right.selectbox("Fighter B",names,index=ib);event_date=date.date_input("Hypothetical fight date",value=pd.Timestamp.today().date());st.form_submit_button("Predict matchup",type="primary",use_container_width=True)
+        left,right,date=st.columns([1,1,.75]);a=left.selectbox("Fighter A",names,index=ia);b=right.selectbox("Fighter B",names,index=ib);event_date=date.date_input("Hypothetical fight date",value=pd.Timestamp.today().date());scheduled_rounds=st.selectbox("Scheduled rounds",[3,5]);st.form_submit_button("Predict matchup",type="primary",use_container_width=True)
     if a==b:st.warning("Choose two different fighters.");return
-    prediction=predict_matchup(a,b,event_date);st.subheader(f"{a} vs. {b}")
+    prediction=predict_matchup(a,b,event_date,scheduled_rounds);st.subheader(f"{a} vs. {b}")
     model_choice=st.radio("Prediction model",["Logistic regression","Gradient boosting"],horizontal=True,help="The report compares both approaches on a chronological held-out test set. Choose either approach to see all five live probabilities.")
     winner,finish,ko,submission,long=st.tabs(["1. Winner","2. Finish","3. KO/TKO","4. Submission","5. Duration"])
     with winner:
@@ -90,9 +90,10 @@ def matchup_predictor():
     for tab,key,positive,negative in [(finish,"finish","Bout ends before a decision","Bout goes to a decision"),(ko,"ko","Bout ends by KO/TKO","Bout does not end by KO/TKO"),(submission,"submission","Bout ends by submission","Bout does not end by submission"),(long,"long","Bout lasts at least 10 minutes","Bout lasts under 10 minutes")]:
         with tab:
             p=prediction["bout"][key][model_choice];left,right=st.columns(2);left.metric(positive,pct(p));right.metric(negative,pct(1-p));st.progress(int(p*100),text=f"{positive}: {p:.1%}   |   {negative}: {1-p:.1%}");st.caption(f"Question {QUESTIONS[key]['title'].split('.')[0]}. These are bout-level probabilities, not fighter-specific outcome probabilities.")
-    labels={"pre_bouts":"UFC bouts","pre_win_pct":"Smoothed win rate","last_3_win_pct":"Last 3 fight win rate","age":"Age","height_inches":"Height (in.)","reach_inches":"Reach (in.)","weight_lbs":"Listed weight (lb.)","pre_sig_str_landed_avg":"Avg. significant strikes landed","pre_td_landed_avg":"Avg. takedowns landed","pre_sub_att_avg":"Avg. submission attempts","pre_ctrl_seconds_avg":"Avg. control time (sec.)"}
+    st.write("Stance matchup:",prediction["a"]["stance"],"vs",prediction["b"]["stance"]);st.write("Scheduled rounds:",scheduled_rounds)
+    labels={"pre_bouts":"UFC bouts","pre_win_pct":"Smoothed win rate","last_3_win_pct":"Last 3 fight win rate","age":"Age","height_inches":"Height (in.)","reach_inches":"Reach (in.)","pre_sig_str_landed_avg":"Avg. significant strikes landed","pre_td_landed_avg":"Avg. takedowns landed","pre_knockdowns_avg":"Avg. knockdowns","pre_sub_att_avg":"Avg. submission attempts","pre_ctrl_seconds_avg":"Avg. control time (sec.)","days_since_last_fight":"Days since last fight","strikes_absorbed_per_minute":"Significant strikes absorbed per minute","takedown_defense_pct":"Takedown defense"}
     profile=pd.DataFrame({"Feature":labels.values(),a:[prediction["a"].get(x) for x in labels],b:[prediction["b"].get(x) for x in labels]})
-    for col in [a,b]:profile[col]=profile[col].map(lambda x:"Not available" if pd.isna(x) else f"{x:.2f}")
+    for col in [a,b]:profile[col]=["Not available" if pd.isna(value) else f"{value:.1%}" if feature in ["pre_win_pct","last_3_win_pct"] else f"{value:.1f}%" if feature=="takedown_defense_pct" else f"{value:.0f}" if feature=="pre_bouts" else f"{value:.2f}" for value,feature in zip(profile[col],labels)]
     st.subheader("Pre-fight profile used by the models");st.dataframe(profile,hide_index=True,use_container_width=True);st.warning("Educational estimate from historical patterns, not betting advice or a guaranteed outcome.")
 
 def footage_analysis():
