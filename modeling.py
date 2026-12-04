@@ -338,12 +338,31 @@ def load_artifacts() -> dict:
         bios[["fighter_key", "name"]],
         history[["fighter_key", "fighter"]].rename(columns={"fighter": "name"}),
     ]).dropna().drop_duplicates("fighter_key").sort_values("name")
-    missing = pd.DataFrame({"Field": raw.columns, "Missing %": raw.isna().mean().mul(100).round(1)}).sort_values("Missing %", ascending=False)
+    # Missingness of the model features (rows actually used for modeling), by period.
+    feature_labels = {
+        "reach_inches": "Reach", "height_inches": "Height", "age": "Age",
+        "takedown_defense_pct": "Takedown defense", "pre_ctrl_seconds_avg": "Avg. control time",
+        "strikes_absorbed_per_minute": "Sig. strikes absorbed per minute",
+        "pre_bouts": "UFC bouts", "pre_win_pct": "Smoothed win rate", "last_3_win_pct": "Last 3 fight win rate",
+        "pre_sig_str_landed_avg": "Avg. sig. strikes landed", "pre_td_landed_avg": "Avg. takedowns landed",
+        "pre_knockdowns_avg": "Avg. knockdowns", "pre_sub_att_avg": "Avg. submission attempts",
+        "days_since_last_fight": "Days since last fight",
+    }
+    period = np.where(fighter["event_date"] < cutoff, "Train", "Test")
+    missing = fighter[list(feature_labels)].isna().groupby(period).mean().mul(100).round(1).T
+    missing = (
+        missing.loc[missing.max(axis=1) > 0, ["Train", "Test"]]
+        .rename(index=feature_labels, columns={"Train": "Training missing %", "Test": "Test missing %"})
+        .rename_axis("Model feature").reset_index().sort_values("Test missing %", ascending=False)
+    )
     diagnostics = {
         "Raw fight rows": len(raw), "Completed W/L fights retained": len(valid),
         "Fighter-fight rows": len(history), "Unique fighters": history["fighter_key"].nunique(),
         "Date range": f"{history['event_date'].min():%b %Y} - {history['event_date'].max():%b %Y}",
         "Rows excluded before modeling": len(raw) - len(valid), "Chronological cutoff": cutoff,
+        "Debut fights excluded": len(valid) - len(fight), "Modeled fights": len(fight),
+        "Train bio missing %": fighter.loc[fighter["event_date"] < cutoff, "height_inches"].isna().mean() * 100,
+        "Test bio missing %": fighter.loc[fighter["event_date"] >= cutoff, "height_inches"].isna().mean() * 100,
     }
     return {
         "raw": raw, "valid": valid, "history": history, "bios": bios,

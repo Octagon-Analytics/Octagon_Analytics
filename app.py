@@ -1,6 +1,7 @@
 """Octagon Analytics: interactive final-project website for DATA 3301."""
 from __future__ import annotations
 import os
+import altair as alt
 import pandas as pd
 import streamlit as st
 from modeling import QUESTIONS, load_artifacts, predict_matchup
@@ -44,22 +45,30 @@ def data_eda():
     st.title("Data and exploratory analysis"); d=data["diagnostics"]; a,b,c,e=st.columns(4)
     a.metric("Raw fight rows",f"{d['Raw fight rows']:,}");b.metric("Completed W/L fights",f"{d['Completed W/L fights retained']:,}");c.metric("Unique fighters",f"{d['Unique fighters']:,}");e.metric("Model cutoff",f"{d['Chronological cutoff']:%b %Y}")
     st.subheader("Provenance and structure")
-    sources=pd.DataFrame([["merged_stats_n_scorecards.csv","One completed UFC bout, with red/blue results and in-fight statistics","Historical bout outcomes and detailed statistics","All five outcome targets and lagged career features"],["fighters_raw.csv","One fighter profile","Height, reach, listed weight, stance, DOB","Joined by normalized fighter name"],["events_raw.csv, odds_raw.csv, SCORECARDS.csv","Event, market, and scorecard records","Supplementary project sources","Retained for exploration; odds excluded from primary prediction"]],columns=["File","Observational unit","Contents","Role in report"])
+    sources=pd.DataFrame([["merged_stats_n_scorecards.csv","One completed UFC bout, with red/blue results and in-fight statistics","Historical bout outcomes and detailed statistics","All five outcome targets and lagged career features"],["fighters_raw.csv","One fighter profile","Height, reach, listed weight, stance, DOB",f"Joined by normalized fighter name. This file was scraped in Sep 2023, so fighters who debuted later have no height, reach, or age: {d['Test bio missing %']:.1f}% of test-period rows vs. {d['Train bio missing %']:.1f}% of training rows. These missing values are filled with training medians, which may weaken test-period results and predictions involving newer fighters."],["events_raw.csv, odds_raw.csv, SCORECARDS.csv","Event, market, and scorecard records","Supplementary project sources","Retained for exploration; odds excluded from primary prediction"]],columns=["File","Observational unit","Contents","Role in report"])
     st.dataframe(sources,hide_index=True,use_container_width=True)
     st.caption("Source repositories: 1. https://github.com/jansen88/ufc-data/tree/master/data 2. https://github.com/komaksym/UFC-DataLab/tree/main/data")
     with st.expander("Data integration and preparation"):
-        st.markdown("""1. Retained records with valid event dates and W/L outcomes; draws, no contests, and incomplete outcomes were excluded.  
-2. Converted each bout into red- and blue-fighter perspectives. Strings such as `12 of 30` became landed and attempted values; control time became seconds.  
-3. Sorted each fighter chronologically. Wins, recent form, and performance averages were shifted one bout backward so same-fight statistics cannot leak into prediction.  
-4. Joined biography data using normalized names. Missing numeric features are imputed using training-set medians and an indicator flag.  
-5. Used earliest 80% of event dates for training and newest 20% for testing. Both perspectives of a bout stay in the same period.""")
+        st.markdown(f"""1. Retained records with valid event dates and W/L outcomes; draws, no contests, and incomplete outcomes were excluded.
+2. Converted each bout into red- and blue-fighter perspectives. Strings such as `12 of 30` became landed and attempted values; control time became seconds.
+3. Sorted each fighter chronologically. Wins, recent form, and performance averages were shifted one bout backward so same-fight statistics cannot leak into prediction.
+4. Excluded fights where either fighter was making their UFC debut ({d['Debut fights excluded']:,} fights), because pre-fight features are built from earlier UFC bouts and a debut has none. {d['Modeled fights']:,} fights remain for modeling.
+5. Joined biography data using normalized names. Missing numeric features are imputed using training-set medians and an indicator flag.
+6. Used earliest 80% of event dates for training and newest 20% for testing. Both perspectives of a bout stay in the same period.""")
     st.subheader("Figure 1. Completed UFC bouts by year");st.bar_chart(data["valid"].assign(year=lambda x:x.event_date.dt.year).groupby("year").size())
-    st.subheader("Figure 2. Recorded method distribution");methods=data["valid"].method.fillna("Missing").replace({"U-DEC":"Decision","S-DEC":"Decision","M-DEC":"Decision"}).value_counts().head(10);st.bar_chart(methods)
+    st.subheader("Figure 2. Recorded method distribution")
+    methods=data["valid"].method.fillna("Missing").str.replace(r"^Decision.*","Decision",regex=True).value_counts().rename_axis("Method").reset_index(name="Bouts")
+    st.altair_chart(alt.Chart(methods).mark_bar().encode(
+        x=alt.X("Bouts:Q",title="Number of bouts"),
+        y=alt.Y("Method:N",sort="-x",title=None,axis=alt.Axis(labelLimit=0,labelFontSize=13,labelOverlap=False)),
+        tooltip=["Method","Bouts"]).properties(height=55*len(methods)),use_container_width=True)
+    st.caption("Unanimous, split, and majority decisions are combined as Decision.")
     st.subheader("Figure 3. Pre-fight win-rate advantage and observed win rate")
-    fighter=data["fighter"].copy();fighter["bin"]=pd.cut(fighter.pre_win_pct_difference,bins=12);binned=fighter.groupby("bin",observed=True).agg(win_rate=("won_fight","mean")).reset_index();binned["advantage midpoint"]=binned["bin"].map(lambda x:x.mid);st.line_chart(binned.set_index("advantage midpoint")[["win_rate"]])
+    fighter=data["fighter"].copy();fighter["bin"]=pd.cut(fighter.pre_win_pct_difference,bins=12);binned=fighter.groupby("bin",observed=True).agg(win_rate=("won_fight","mean")).reset_index();binned["Win-rate advantage"]=binned["bin"].map(lambda x:round(float(x.mid),2));st.line_chart(binned.set_index("Win-rate advantage")[["win_rate"]].rename(columns={"win_rate":"Observed win rate"}))
     st.caption("The pattern is descriptive, not causal: record advantage is related to many other differences between fighters.")
     with st.expander("Missingness and data-quality notes"):
-        st.dataframe(data["missing"].head(18),hide_index=True,use_container_width=True);st.markdown("Key limitations include incomplete biography fields, inconsistent name spellings, missing in-fight values, public-record coverage, and unobserved camp, injury, weigh-in, or strategy context.")
+        st.markdown("**Model features with missing values, training vs. test period.** All other model features are complete. Height, reach, and age come from the 2023 biography file, so they are missing more often in the test period. Takedown defense is missing when a fighter's earlier opponents never attempted a takedown.")
+        st.dataframe(data["missing"],hide_index=True,use_container_width=True,column_config={c:st.column_config.NumberColumn(format="%.1f") for c in ["Training missing %","Test missing %"]});st.markdown("Key limitations include incomplete biography fields, inconsistent name spellings, missing in-fight values, public-record coverage, and unobserved camp, injury, weigh-in, or strategy context.")
 
 def predictive_questions():
     st.title("Predictive questions: design, implementation, and results");st.write("All approaches use the same chronological holdout. Each question compares a constant-probability baseline, Logistic Regression, and Gradient Boosting on held-out data.")
