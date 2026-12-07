@@ -103,11 +103,11 @@ def data_eda():
     </table>
     """,unsafe_allow_html=True)
     st.caption("Source repositories: 1. https://github.com/jansen88/ufc-data/tree/master/data 2. https://github.com/komaksym/UFC-DataLab/tree/main/data")
-    with st.expander("Data integration and preparation"):
-        debut_note="Excluded bouts where either fighter had no prior UFC bout before modeling."
-        if "Debut fights excluded" in d and "Modeled fights" in d:
-            debut_note=f"Excluded fights where either fighter was making their UFC debut ({d['Debut fights excluded']:,} fights), because pre-fight features are built from earlier UFC bouts and a debut has none. {d['Modeled fights']:,} fights remain for modeling."
-        st.markdown(f"""1. Retained records with valid event dates and W/L outcomes; draws, no contests, and incomplete outcomes were excluded.
+    st.subheader("Data integration and preparation")
+    debut_note="Excluded bouts where either fighter had no prior UFC bout before modeling."
+    if "Debut fights excluded" in d and "Modeled fights" in d:
+        debut_note=f"Excluded fights where either fighter was making their UFC debut ({d['Debut fights excluded']:,} fights), because pre-fight features are built from earlier UFC bouts and a debut has none. {d['Modeled fights']:,} fights remain for modeling."
+    st.markdown(f"""1. Retained records with valid event dates and W/L outcomes; draws, no contests, and incomplete outcomes were excluded.
 2. Converted each bout into red- and blue-fighter perspectives. Strings such as `12 of 30` became landed and attempted values; control time became seconds.
 3. Sorted each fighter chronologically. Wins, recent form, and performance averages were shifted one bout backward so same-fight statistics cannot leak into prediction.
 4. {debut_note}
