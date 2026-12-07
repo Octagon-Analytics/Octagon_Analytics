@@ -140,14 +140,14 @@ def predictive_questions():
     results=data["scores"].copy()
     for column in ["Accuracy","ROC AUC","Brier score"]:results[column]=results[column].map(lambda x:f"{x:.3f}")
     results["Positive rate"]=results["Positive rate"].map(lambda x:f"{x:.1%}")
-    st.subheader("Table 1. Held-out model comparison");st.dataframe(results,hide_index=True,use_container_width=True);st.caption("ROC AUC measures probability ranking; Brier score measures probability accuracy, with lower values better. The baseline predicts the training positive rate for every test observation.")
+    st.subheader("Table 1. Held-out model comparison");st.table(results.style.hide(axis="index"));st.caption("ROC AUC measures probability ranking; Brier score measures probability accuracy, with lower values better. The baseline predicts the training positive rate for every test observation.")
     for key,detail in QUESTIONS.items():
-        with st.expander(detail["title"],expanded=(key=="win")):
-            st.markdown(f"**Question and target.** {detail['description']} The positive class is **{detail['target']}**.")
-            st.markdown("**Features.** " + ("Fighter-minus-opponent differences in prior UFC bouts, smoothed win rate, recent form, age, size, and lagged striking/grappling/control averages." if key=="win" else "Pre-fight red/blue values plus their differences for the same record, form, size, and lagged performance variables. No same-fight statistic is used as a predictor."))
-            st.markdown("**Design and implementation.** Time-based splitting simulates predicting later bouts from earlier data. Median imputation and scaling occur inside model pipelines after splitting to prevent test-data leakage.")
-            st.dataframe(results.loc[results.Question.eq(detail["title"])],hide_index=True,use_container_width=True)
-            st.markdown("**Interpretation and limits.** These results estimate prediction from available historical UFC records only. They cannot establish causes and may shift across eras or competition levels.")
+        st.subheader(detail["title"])
+        st.markdown(f"**Question and target.** {detail['description']} The positive class is **{detail['target']}**.")
+        st.markdown("**Features.** " + ("Fighter-minus-opponent differences in prior UFC bouts, smoothed win rate, recent form, age, size, and lagged striking/grappling/control averages." if key=="win" else "Pre-fight red/blue values plus their differences for the same record, form, size, and lagged performance variables. No same-fight statistic is used as a predictor."))
+        st.markdown("**Design and implementation.** Time-based splitting simulates predicting later bouts from earlier data. Median imputation and scaling occur inside model pipelines after splitting to prevent test-data leakage.")
+        st.table(results.loc[results.Question.eq(detail["title"])].style.hide(axis="index"))
+        st.markdown("**Interpretation and limits.** These results estimate prediction from available historical UFC records only. They cannot establish causes and may shift across eras or competition levels.")
     st.subheader("Approaches tried and retained");st.markdown("The baseline tests whether models beat a constant historical rate. Logistic Regression is the interpretable linear benchmark. Gradient Boosting captures modest nonlinear effects and interactions. Betting odds were considered but excluded from the primary models because the project aims to evaluate athlete-history information rather than reproduce market expectations.")
 
 def matchup_predictor():
