@@ -116,6 +116,23 @@ def round_lengths(value: object) -> list[int]:
     return [int(minutes) for minutes in match.group(1).split("-")] if match else []
 
 
+DIVISION_WEIGHTS = {
+    "Atomweight": 105, "Strawweight": 115, "Flyweight": 125,
+    "Bantamweight": 135, "Featherweight": 145, "Lightweight": 155,
+    "Welterweight": 170, "Middleweight": 185, "Light Heavyweight": 205,
+    "Heavyweight": 265,
+}
+
+
+def bout_weight_lbs(bout_type: object) -> float:
+    """Return the usual division limit for a bout, when it is a named UFC division."""
+    text = str(bout_type)
+    for division, weight in sorted(DIVISION_WEIGHTS.items(), key=lambda item: len(item[0]), reverse=True):
+        if division.lower() in text.lower():
+            return float(weight)
+    return np.nan
+
+
 def fight_duration(row: pd.Series) -> float:
     lengths = round_lengths(row["time_format"])
     ending_round = pd.to_numeric(row["round"], errors="coerce")
@@ -178,10 +195,57 @@ def _load_bios() -> pd.DataFrame:
     bios["reach_inches"] = bios["reach"].map(parse_number)
     bios["weight_lbs"] = bios["weight"].map(parse_number)
     bios["dob"] = pd.to_datetime(bios["dob"], format="%b%d,%Y", errors="coerce")
-    return bios[["fighter_key", "name", "height_inches", "reach_inches", "weight_lbs", "dob", "stance"]].drop_duplicates("fighter_key")
+    # A name alone is not a safe identifier: e.g., the data contains two Bruno Silvas.
+    # Name plus DOB is stable in this source; the profile number keeps the ID unique if DOB is absent.
+    bios["profile_number"] = bios.groupby("fighter_key").cumcount() + 1
+    dob_part = bios["dob"].dt.strftime("%Y%m%d").fillna("NO_DOB")
+    bios["fighter_id"] = bios["fighter_key"] + "__" + dob_part
+    duplicate_ids = bios["fighter_id"].duplicated(keep=False)
+    bios.loc[duplicate_ids, "fighter_id"] += "__P" + bios.loc[duplicate_ids, "profile_number"].astype(str)
+    return bios[["fighter_id", "fighter_key", "name", "height_inches", "reach_inches", "weight_lbs", "dob", "stance"]].drop_duplicates("fighter_id")
+
+
+def _assign_fighter_ids(frame: pd.DataFrame, bios: pd.DataFrame) -> pd.DataFrame:
+    """Attach a fighter ID, resolving duplicate names from the bout's weight class.
+
+    A duplicate name is only assigned when its bio profile has the uniquely closest
+    listed weight. Ambiguous records are excluded from model rows instead of silently
+    mixing two fighters' careers.
+    """
+    candidates_by_name = {
+        key: group[["fighter_id", "weight_lbs"]].copy()
+        for key, group in bios.groupby("fighter_key")
+    }
+    ids, status = [], []
+    for fighter_key, division_weight in zip(frame["fighter_key"], frame["bout_weight_lbs"]):
+        candidates = candidates_by_name.get(fighter_key)
+        if candidates is None or candidates.empty:
+            ids.append(f"{fighter_key}__NO_BIO")
+            status.append("no_bio_match")
+        elif len(candidates) == 1:
+            ids.append(candidates.iloc[0]["fighter_id"])
+            status.append("unique_name")
+        elif pd.notna(division_weight) and candidates["weight_lbs"].notna().any():
+            distances = (candidates["weight_lbs"] - division_weight).abs()
+            minimum = distances.min()
+            closest = candidates.loc[distances.eq(minimum)]
+            if len(closest) == 1:
+                ids.append(closest.iloc[0]["fighter_id"])
+                status.append("division_resolved")
+            else:
+                ids.append(f"{fighter_key}__UNRESOLVED")
+                status.append("ambiguous_duplicate")
+        else:
+            ids.append(f"{fighter_key}__UNRESOLVED")
+            status.append("ambiguous_duplicate")
+    resolved = frame.copy()
+    resolved["fighter_id"] = ids
+    resolved["identity_status"] = status
+    return resolved
 
 
 def _build_history() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    bios = _load_bios()
     raw = pd.read_csv(ROOT / "merged_stats_n_scorecards.csv")
     raw.columns = raw.columns.str.strip().str.lower()
     raw["event_date"] = pd.to_datetime(raw["event_date"], dayfirst=True, errors="coerce")
@@ -197,6 +261,7 @@ def _build_history() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataF
     valid = valid.drop_duplicates(["event_date", "pair"]).copy()
     valid["scheduled_rounds"] = valid["time_format"].map(lambda value: len(round_lengths(value)) or np.nan)
     valid["duration_seconds"] = valid.apply(fight_duration, axis=1)
+    valid["bout_weight_lbs"] = valid["bout_type"].map(bout_weight_lbs)
     valid["fight_id"] = np.arange(len(valid))
 
     def side(prefix: str, other: str, corner: str) -> pd.DataFrame:
@@ -210,6 +275,7 @@ def _build_history() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataF
             "method": valid["method"],
             "duration_seconds": valid["duration_seconds"],
             "scheduled_rounds": valid["scheduled_rounds"],
+            "bout_weight_lbs": valid["bout_weight_lbs"],
         })
         frame["sig_str_landed"] = valid[f"{prefix}_fighter_sig_str"].map(lambda value: parse_of(value, 0))
         frame["td_landed"] = valid[f"{prefix}_fighter_td"].map(lambda value: parse_of(value, 0))
@@ -224,30 +290,39 @@ def _build_history() -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, pd.DataF
     history = pd.concat([side("red", "blue", "red"), side("blue", "red", "blue")], ignore_index=True)
     history["fighter_key"] = history["fighter"].map(clean_name)
     history["opponent_key"] = history["opponent"].map(clean_name)
-    history = history.sort_values(["fighter_key", "event_date", "fight_id"]).reset_index(drop=True)
+    history = _assign_fighter_ids(history, bios)
+    opponent_lookup = history[["opponent_key", "bout_weight_lbs"]].rename(columns={"opponent_key": "fighter_key"})
+    opponent_ids = _assign_fighter_ids(opponent_lookup, bios)
+    history["opponent_id"] = opponent_ids["fighter_id"].to_numpy()
+    history["opponent_identity_status"] = opponent_ids["identity_status"].to_numpy()
+    # Keep unresolved names out of model construction rather than combining two careers.
+    history = history.loc[
+        ~history["fighter_id"].str.endswith("__UNRESOLVED")
+        & ~history["opponent_id"].str.endswith("__UNRESOLVED")
+    ].copy()
+    history = history.sort_values(["fighter_id", "event_date", "fight_id"]).reset_index(drop=True)
 
     summaries = []
-    for _, fighter_history in history.groupby("fighter_key"):
+    for _, fighter_history in history.groupby("fighter_id"):
         for date, same_day in fighter_history.groupby("event_date", sort=True):
             profile = summarize_prior(fighter_history.loc[fighter_history["event_date"] < date], date)
             summaries.extend({"row_index": index, **profile} for index in same_day.index)
     history = history.join(pd.DataFrame(summaries).set_index("row_index"))
 
-    bios = _load_bios()
-    history = history.merge(bios.drop(columns="name"), on="fighter_key", how="left")
+    history = history.merge(bios.drop(columns=["name", "fighter_key"]), on="fighter_id", how="left")
     history["age"] = (history["event_date"] - history["dob"]).dt.days / 365.25
     return raw, valid, history, bios
 
 
 def _build_tables(history: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     left = history[
-        ["fight_id", "event_date", "fighter", "opponent", "fighter_key", "opponent_key", "won_fight", "corner",
+        ["fight_id", "event_date", "fighter", "opponent", "fighter_id", "opponent_id", "won_fight", "corner",
          "method", "duration_seconds", "scheduled_rounds", "stance"] + BASE_FEATURES
     ].copy()
-    right = history[["fight_id", "fighter_key", "stance"] + BASE_FEATURES].copy()
-    rename = {"fighter_key": "opponent_key", "stance": "opponent_stance"}
+    right = history[["fight_id", "fighter_id", "stance"] + BASE_FEATURES].copy()
+    rename = {"fighter_id": "opponent_id", "stance": "opponent_stance"}
     rename.update({feature: f"opponent_{feature}" for feature in BASE_FEATURES})
-    table = left.merge(right.rename(columns=rename), on=["fight_id", "opponent_key"], how="inner", validate="one_to_one")
+    table = left.merge(right.rename(columns=rename), on=["fight_id", "opponent_id"], how="inner", validate="one_to_one")
     for feature in BASE_FEATURES:
         table[f"{feature}_difference"] = table[feature] - table[f"opponent_{feature}"]
     table["stance_matchup"] = table["stance"].map(clean_stance) + " vs " + table["opponent_stance"].map(clean_stance)
@@ -335,9 +410,16 @@ def load_artifacts() -> dict:
         live_models[key] = fitted
 
     names = pd.concat([
-        bios[["fighter_key", "name"]],
-        history[["fighter_key", "fighter"]].rename(columns={"fighter": "name"}),
-    ]).dropna().drop_duplicates("fighter_key").sort_values("name")
+        bios[["fighter_id", "name", "dob"]],
+        history[["fighter_id", "fighter"]].rename(columns={"fighter": "name"}).assign(dob=pd.NaT),
+    ]).dropna(subset=["fighter_id"]).drop_duplicates("fighter_id")
+    names["duplicate_name"] = names["name"].duplicated(keep=False)
+    names["name"] = np.where(
+        names["duplicate_name"],
+        names["name"] + " (" + names["dob"].dt.strftime("%Y").fillna("ID " + names["fighter_id"].str[-8:]) + ")",
+        names["name"],
+    )
+    names = names[["fighter_id", "name"]].sort_values("name")
     # Missingness of the model features (rows actually used for modeling), by period.
     feature_labels = {
         "reach_inches": "Reach", "height_inches": "Height", "age": "Age",
@@ -357,12 +439,13 @@ def load_artifacts() -> dict:
     )
     diagnostics = {
         "Raw fight rows": len(raw), "Completed W/L fights retained": len(valid),
-        "Fighter-fight rows": len(history), "Unique fighters": history["fighter_key"].nunique(),
+        "Fighter-fight rows": len(history), "Unique fighters": history["fighter_id"].nunique(),
         "Date range": f"{history['event_date'].min():%b %Y} - {history['event_date'].max():%b %Y}",
         "Rows excluded before modeling": len(raw) - len(valid), "Chronological cutoff": cutoff,
         "Debut fights excluded": len(valid) - len(fight), "Modeled fights": len(fight),
         "Train bio missing %": fighter.loc[fighter["event_date"] < cutoff, "height_inches"].isna().mean() * 100,
         "Test bio missing %": fighter.loc[fighter["event_date"] >= cutoff, "height_inches"].isna().mean() * 100,
+        "Duplicate-name bouts resolved by division": int(history["identity_status"].eq("division_resolved").sum() / 2),
     }
     return {
         "raw": raw, "valid": valid, "history": history, "bios": bios,
@@ -372,15 +455,15 @@ def load_artifacts() -> dict:
     }
 
 
-def _profile_at(artifacts: dict, fighter_key: str, when: pd.Timestamp) -> dict:
+def _profile_at(artifacts: dict, fighter_id: str, when: pd.Timestamp) -> dict:
     history, bios = artifacts["history"], artifacts["bios"]
     earlier = history.loc[
-        (history["fighter_key"] == fighter_key) & (history["event_date"] < when)
+        (history["fighter_id"] == fighter_id) & (history["event_date"] < when)
     ].sort_values(["event_date", "fight_id"])
     profile = {feature: np.nan for feature in BASE_FEATURES}
     profile.update(summarize_prior(earlier, when))
     profile["stance"] = "Unknown"
-    bio = bios.loc[bios["fighter_key"] == fighter_key].head(1)
+    bio = bios.loc[bios["fighter_id"] == fighter_id].head(1)
     if not bio.empty:
         row = bio.iloc[0]
         profile["height_inches"] = row["height_inches"]
@@ -395,8 +478,8 @@ def predict_matchup(fighter_a: str, fighter_b: str, event_date: object, schedule
     """Return all five live probabilities for a matchup using the new features."""
     artifacts = load_artifacts()
     names, when = artifacts["names"], pd.Timestamp(event_date)
-    key_a = names.loc[names["name"] == fighter_a, "fighter_key"].iloc[0]
-    key_b = names.loc[names["name"] == fighter_b, "fighter_key"].iloc[0]
+    key_a = names.loc[names["name"] == fighter_a, "fighter_id"].iloc[0]
+    key_b = names.loc[names["name"] == fighter_b, "fighter_id"].iloc[0]
     a, b = _profile_at(artifacts, key_a, when), _profile_at(artifacts, key_b, when)
 
     forward = {f"{feature}_difference": a[feature] - b[feature] for feature in BASE_FEATURES}
