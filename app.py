@@ -129,10 +129,11 @@ def data_eda():
     chart3=alt.Chart(binned).mark_line(color="#83c9ff",point=True).encode(x=alt.X("Win-rate advantage:Q",title="Pre-fight win-rate advantage"),y=alt.Y("win_rate:Q",title="Observed win rate",axis=alt.Axis(format="%"),scale=alt.Scale(domain=[0,1])),tooltip=[alt.Tooltip("Win-rate advantage:Q",format=".2f"),alt.Tooltip("win_rate:Q",title="Observed win rate",format=".1%")]).properties(height=360)
     st.altair_chart(chart3,use_container_width=True)
     st.caption("The pattern is descriptive, not causal: record advantage is related to many other differences between fighters.")
-    with st.expander("Missingness and data-quality notes"):
-        st.markdown("**Model features with missing values.** Height, reach, and age come from the biography file, while takedown defense is missing when earlier opponents never attempted a takedown.")
-        missing=data["missing"].copy();missing_columns=[c for c in ["Training missing %","Test missing %","Missing %"] if c in missing.columns]
-        st.dataframe(missing,hide_index=True,use_container_width=True,column_config={c:st.column_config.NumberColumn(format="%.1f") for c in missing_columns});st.markdown("Key limitations include incomplete biography fields, inconsistent name spellings, missing in-fight values, public-record coverage, and unobserved camp, injury, weigh-in, or strategy context.")
+    st.subheader("Missingness and data-quality notes")
+    st.markdown("**Model features with missing values.** Height, reach, and age come from the biography file, while takedown defense is missing when earlier opponents never attempted a takedown.")
+    missing=data["missing"].copy();missing_columns=[c for c in ["Training missing %","Test missing %","Missing %"] if c in missing.columns]
+    if missing_columns:missing=missing.loc[missing[missing_columns].gt(0).any(axis=1)].copy()
+    st.dataframe(missing,hide_index=True,use_container_width=True,column_config={c:st.column_config.NumberColumn(format="%.1f") for c in missing_columns});st.markdown("Key limitations include incomplete biography fields, inconsistent name spellings, missing in-fight values, public-record coverage, and unobserved camp, injury, weigh-in, or strategy context.")
 
 def predictive_questions():
     st.title("Predictive questions: design, implementation, and results");st.write("All approaches use the same chronological holdout. Each question compares a constant-probability baseline, Logistic Regression, and Gradient Boosting on held-out data.")
