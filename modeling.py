@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 
@@ -384,7 +385,7 @@ def load_artifacts() -> dict:
     raw, valid, history, bios = _build_history()
     fighter, fight = _build_tables(history)
     cutoff, _, _ = _chronological_split(fight)
-    live_models, scores = {}, []
+    live_models, test_models, scores = {}, {}, []
     for key, detail in QUESTIONS.items():
         table = fighter.rename(columns={"won_fight": "target"}) if key == "win" else fight.rename(columns={key: "target"})
         train = table.loc[table["event_date"] < cutoff]
@@ -405,6 +406,8 @@ def load_artifacts() -> dict:
                 **_score(test["target"], probability), "Test rows": len(test),
                 "Positive rate": test["target"].mean(),
             })
+        # Preserve models trained only before the cutoff for honest historical test cases.
+        test_models[key] = deepcopy(fitted)
         for model in fitted.values():
             model.fit(table[detail["features"]], table["target"])
         live_models[key] = fitted
@@ -450,7 +453,7 @@ def load_artifacts() -> dict:
     return {
         "raw": raw, "valid": valid, "history": history, "bios": bios,
         "fighter": fighter, "fight": fight, "scores": pd.DataFrame(scores),
-        "live_models": live_models, "names": names, "missing": missing,
+        "live_models": live_models, "test_models": test_models, "names": names, "missing": missing,
         "diagnostics": diagnostics, "cutoff": cutoff,
     }
 
@@ -474,8 +477,8 @@ def _profile_at(artifacts: dict, fighter_id: str, when: pd.Timestamp) -> dict:
     return profile
 
 
-def predict_matchup(fighter_a: str, fighter_b: str, event_date: object, scheduled_rounds: int = 3) -> dict:
-    """Return all five live probabilities for a matchup using the new features."""
+def predict_matchup(fighter_a: str, fighter_b: str, event_date: object, scheduled_rounds: int = 3, use_heldout_models: bool = False) -> dict:
+    """Return five matchup probabilities, optionally using pre-cutoff held-out models."""
     artifacts = load_artifacts()
     names, when = artifacts["names"], pd.Timestamp(event_date)
     key_a = names.loc[names["name"] == fighter_a, "fighter_id"].iloc[0]
@@ -488,7 +491,8 @@ def predict_matchup(fighter_a: str, fighter_b: str, event_date: object, schedule
     reverse.update({"scheduled_rounds": scheduled_rounds, "stance_matchup": f"{b['stance']} vs {a['stance']}"})
     forward_frame, reverse_frame = pd.DataFrame([forward]), pd.DataFrame([reverse])
     winner = {}
-    for name, model in artifacts["live_models"]["win"].items():
+    model_set = artifacts["test_models"] if use_heldout_models else artifacts["live_models"]
+    for name, model in model_set["win"].items():
         probability_a = model.predict_proba(forward_frame[WIN_FEATURES])[:, 1][0]
         probability_b = model.predict_proba(reverse_frame[WIN_FEATURES])[:, 1][0]
         winner[name] = float(probability_a / (probability_a + probability_b))
@@ -502,13 +506,13 @@ def predict_matchup(fighter_a: str, fighter_b: str, event_date: object, schedule
     bout = {
         key: {
             name: float(model.predict_proba(bout_frame[FIGHT_FEATURES])[:, 1][0])
-            for name, model in artifacts["live_models"][key].items()
+            for name, model in model_set[key].items()
         }
         for key in ["finish", "ko", "submission", "long"]
     }
     return {"a": a, "b": b, "winner": winner, "bout": bout}
 
 
-def predict_winner(fighter_a: str, fighter_b: str, event_date: object, scheduled_rounds: int = 3) -> dict:
-    output = predict_matchup(fighter_a, fighter_b, event_date, scheduled_rounds)
+def predict_winner(fighter_a: str, fighter_b: str, event_date: object, scheduled_rounds: int = 3, use_heldout_models: bool = False) -> dict:
+    output = predict_matchup(fighter_a, fighter_b, event_date, scheduled_rounds, use_heldout_models)
     return {"a": output["a"], "b": output["b"], "probabilities": output["winner"]}
