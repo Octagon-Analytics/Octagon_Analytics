@@ -25,6 +25,23 @@ CASE_STUDIES = {
         "event_date": pd.Timestamp("2020-10-10").date(),
         "scheduled_rounds": 3,
         "actual_result": "Joaquin Buckley defeated Impa Kasanganay by KO/TKO in Round 2 (2:03).",
+        "ground_truth": {
+            "Winner": "Joaquin Buckley", "Finish before decision?": "Yes",
+            "KO/TKO?": "Yes", "Submission?": "No", "Lasted 10+ minutes?": "No",
+        },
+    },
+    "Adesanya vs. Pereira — November 12, 2022": {
+        "video_path": "assets/videos/adesanya_vs_pereira_2022-11-12.mp4",
+        "fighter_a": "Israel Adesanya",
+        "fighter_b": "Alex Pereira",
+        "event_date": pd.Timestamp("2022-11-12").date(),
+        "scheduled_rounds": 5,
+        "actual_result": "Alex Pereira defeated Israel Adesanya by KO/TKO in Round 5 (2:01).",
+        "use_heldout_models": True,
+        "ground_truth": {
+            "Winner": "Alex Pereira", "Finish before decision?": "Yes",
+            "KO/TKO?": "Yes", "Submission?": "No", "Lasted 10+ minutes?": "Yes — Round 5",
+        },
     },
 }
 st.set_page_config(page_title="Octagon Analytics", page_icon="🥊", layout="wide")
@@ -120,9 +137,11 @@ def matchup_predictor():
     with st.form("matchup"):
         left,right,date=st.columns([1,1,.75]);a=left.selectbox("Fighter A",names,index=ia);b=right.selectbox("Fighter B",names,index=ib);event_date=date.date_input("Hypothetical fight date",value=case["event_date"] if case else pd.Timestamp.today().date());scheduled_rounds=st.selectbox("Scheduled rounds",[3,5],index=[3,5].index(case["scheduled_rounds"]) if case else 0);st.form_submit_button("Predict matchup",type="primary",use_container_width=True)
     if a==b:st.warning("Choose two different fighters.");return
-    prediction=predict_matchup(a,b,event_date,scheduled_rounds);st.subheader(f"{a} vs. {b}")
+    prediction=predict_matchup(a,b,event_date,scheduled_rounds,use_heldout_models=bool(case and case.get("use_heldout_models")));st.subheader(f"{a} vs. {b}")
     if case:
-        st.info(f"**Historical case-study result:** {case['actual_result']} The trained model is shown for exploration only; it was fit using the full supplied history, including this historical event.")
+        evaluation_note=f"The probabilities below use models trained only before the {data['cutoff']:%B %d, %Y} cutoff, so this is a genuine held-out evaluation case." if case.get("use_heldout_models") else "The model is shown for exploration only; it was fit using the full supplied history, including this historical event."
+        st.info(f"**Historical case-study result:** {case['actual_result']} {evaluation_note}")
+        st.dataframe(pd.DataFrame({"Question":case["ground_truth"].keys(),"Ground truth":case["ground_truth"].values()}),hide_index=True,use_container_width=True)
     model_choice=st.radio("Prediction model",["Logistic regression","Gradient boosting"],horizontal=True,help="The report compares both approaches on a chronological held-out test set. Choose either approach to see all five live probabilities.")
     winner,finish,ko,submission,long=st.tabs(["1. Winner","2. Finish","3. KO/TKO","4. Submission","5. Duration"])
     with winner:
