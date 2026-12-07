@@ -48,10 +48,12 @@ st.set_page_config(page_title="Octagon Analytics", page_icon="🥊", layout="wid
 st.markdown("""<style>.block-container{max-width:1200px;padding-top:2rem}.hero{background:linear-gradient(110deg,#121826,#9b111e);border-radius:20px;color:#fff;padding:2.2rem 2.5rem;margin-bottom:1.4rem}.hero h1{margin:0;font-size:2.35rem}.hero p{opacity:.9;margin:.55rem 0 0}</style>""",unsafe_allow_html=True)
 @st.cache_resource(show_spinner="Preparing pre-fight features and evaluating all five questions...")
 def artifacts(): return load_artifacts()
-data=artifacts()
 st.sidebar.title("Octagon Analytics")
 page=st.sidebar.radio("Report navigation",["Overview","Data and EDA","Predictive questions","Footage analysis","Matchup predictor","Decisions and conclusion"])
 st.sidebar.caption("DATA 3301 final project - website report")
+# Video case studies do not depend on the tabular models, so they remain available
+# immediately after a cold deployment.
+data=None if page=="Footage analysis" else artifacts()
 def pct(x): return "Not available" if pd.isna(x) else f"{x:.1%}"
 
 @st.cache_data(show_spinner=False)
@@ -83,8 +85,23 @@ def data_eda():
         bio_note=("Joined using stable fighter IDs built from cleaned name plus date of birth; duplicate names are resolved from their UFC division. This biography file was scraped in Sep 2023, "
                   f"so height, reach, or age are missing for {d['Test bio missing %']:.1f}% of test-period rows "
                   f"versus {d['Train bio missing %']:.1f}% of training rows. Missing values are filled with training medians.")
-    sources=pd.DataFrame([["merged_stats_n_scorecards.csv","One completed UFC bout, with red/blue results and in-fight statistics","Historical bout outcomes and detailed statistics","All five outcome targets and lagged career features"],["fighters_raw.csv","One fighter profile","Height, reach, listed weight, stance, DOB",bio_note],["events_raw.csv, odds_raw.csv, SCORECARDS.csv","Event, market, and scorecard records","Supplementary project sources","Retained for exploration; odds excluded from primary prediction"]],columns=["File","Observational unit","Contents","Role in report"])
-    st.dataframe(sources,hide_index=True,use_container_width=True)
+    st.markdown(f"""
+    <style>
+      .provenance-table {{width:100%; table-layout:fixed; border-collapse:collapse; margin-bottom:.45rem;}}
+      .provenance-table th, .provenance-table td {{box-sizing:border-box; padding:.72rem .78rem; border:1px solid #4a4a4a; text-align:left; vertical-align:top; overflow-wrap:break-word; white-space:normal; line-height:1.38; font-size:.94rem;}}
+      .provenance-table th {{background:#2d2c29; font-weight:700;}}
+      .provenance-table th:nth-child(1) {{width:15%;}} .provenance-table th:nth-child(2) {{width:25%;}}
+      .provenance-table th:nth-child(3) {{width:25%;}} .provenance-table th:nth-child(4) {{width:35%;}}
+    </style>
+    <table class="provenance-table">
+      <thead><tr><th>File</th><th>Observational unit</th><th>Contents</th><th>Role in report</th></tr></thead>
+      <tbody>
+        <tr><td>merged_stats_n_scorecards.csv</td><td>One completed UFC bout, with red/blue results and in-fight statistics</td><td>Historical bout outcomes and detailed statistics</td><td>All five outcome targets and lagged career features</td></tr>
+        <tr><td>fighters_raw.csv</td><td>One fighter profile</td><td>Height, reach, listed weight, stance, DOB</td><td>{bio_note}</td></tr>
+        <tr><td>events_raw.csv, odds_raw.csv, SCORECARDS.csv</td><td>Event, market, and scorecard records</td><td>Supplementary project sources</td><td>Retained for exploration; odds excluded from primary prediction</td></tr>
+      </tbody>
+    </table>
+    """,unsafe_allow_html=True)
     st.caption("Source repositories: 1. https://github.com/jansen88/ufc-data/tree/master/data 2. https://github.com/komaksym/UFC-DataLab/tree/main/data")
     with st.expander("Data integration and preparation"):
         debut_note="Excluded bouts where either fighter had no prior UFC bout before modeling."
