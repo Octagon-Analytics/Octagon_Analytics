@@ -2,8 +2,7 @@
 from __future__ import annotations
 import os
 from pathlib import Path
-import matplotlib.pyplot as plt
-from matplotlib.ticker import PercentFormatter
+import altair as alt
 import pandas as pd
 import streamlit as st
 from modeling import QUESTIONS, load_artifacts, predict_matchup
@@ -56,16 +55,6 @@ st.sidebar.caption("DATA 3301 final project - website report")
 # immediately after a cold deployment.
 data=None if page=="Footage analysis" else artifacts()
 def pct(x): return "Not available" if pd.isna(x) else f"{x:.1%}"
-
-def static_axes(figsize=(11,4)):
-    """Return a non-interactive, dark-theme chart axis for fixed EDA figures."""
-    fig,ax=plt.subplots(figsize=figsize)
-    fig.patch.set_facecolor("#0e1117");ax.set_facecolor("#0e1117")
-    for spine in ax.spines.values():spine.set_color("#737373")
-    ax.tick_params(colors="#e5e7eb");ax.xaxis.label.set_color("#e5e7eb");ax.yaxis.label.set_color("#e5e7eb")
-    ax.title.set_color("#e5e7eb");ax.grid(axis="y",color="#6b7280",alpha=.28,linewidth=.8)
-    ax.set_axisbelow(True)
-    return fig,ax
 
 @st.cache_data(show_spinner=False)
 def read_case_study_video(path):
@@ -124,15 +113,16 @@ def data_eda():
 4. {debut_note}
 5. Created stable fighter IDs from cleaned name plus date of birth. When a name belongs to multiple UFC fighters, their bout division resolves the correct bio profile. Missing numeric features are imputed using training-set medians and an indicator flag.
 6. Used earliest 80% of event dates for training and newest 20% for testing. Both perspectives of a bout stay in the same period.""")
-    st.subheader("Figure 1. Completed UFC bouts by year")
-    yearly=data["valid"].assign(year=lambda x:x.event_date.dt.year).groupby("year").size()
-    fig,ax=static_axes();ax.bar(yearly.index.astype(str),yearly.values,color="#d94f5c",width=.72);ax.set_xlabel("Year");ax.set_ylabel("Completed bouts");plt.setp(ax.get_xticklabels(),rotation=45,ha="right");fig.tight_layout();st.pyplot(fig,use_container_width=True);plt.close(fig)
+    st.subheader("Figure 1. Completed UFC bouts by year");st.bar_chart(data["valid"].assign(year=lambda x:x.event_date.dt.year).groupby("year").size())
     st.subheader("Figure 2. Recorded method distribution")
     methods=data["valid"].method.fillna("Missing").str.replace(r"^Decision.*","Decision",regex=True).value_counts().rename_axis("Method").reset_index(name="Bouts")
-    methods=methods.sort_values("Bouts");fig,ax=static_axes((11,max(4,.42*len(methods)+1.2)));ax.barh(methods["Method"],methods["Bouts"],color="#d94f5c");ax.set_xlabel("Number of bouts");ax.set_ylabel("");ax.tick_params(axis="y",labelsize=10);fig.tight_layout();st.pyplot(fig,use_container_width=True);plt.close(fig)
+    st.altair_chart(alt.Chart(methods).mark_bar().encode(
+        x=alt.X("Bouts:Q",title="Number of bouts"),
+        y=alt.Y("Method:N",sort="-x",title=None,axis=alt.Axis(labelLimit=0,labelFontSize=13,labelOverlap=False)),
+        tooltip=["Method","Bouts"]).properties(height=55*len(methods)),use_container_width=True)
     st.caption("Unanimous, split, and majority decisions are combined as Decision.")
     st.subheader("Figure 3. Pre-fight win-rate advantage and observed win rate")
-    fighter=data["fighter"].copy();fighter["bin"]=pd.cut(fighter.pre_win_pct_difference,bins=12);binned=fighter.groupby("bin",observed=True).agg(win_rate=("won_fight","mean")).reset_index();binned["Win-rate advantage"]=binned["bin"].map(lambda x:round(float(x.mid),2));fig,ax=static_axes();ax.plot(binned["Win-rate advantage"],binned["win_rate"],color="#d94f5c",marker="o",linewidth=2.3,markersize=5);ax.set_xlabel("Pre-fight win-rate advantage");ax.set_ylabel("Observed win rate");ax.yaxis.set_major_formatter(PercentFormatter(1));fig.tight_layout();st.pyplot(fig,use_container_width=True);plt.close(fig)
+    fighter=data["fighter"].copy();fighter["bin"]=pd.cut(fighter.pre_win_pct_difference,bins=12);binned=fighter.groupby("bin",observed=True).agg(win_rate=("won_fight","mean")).reset_index();binned["Win-rate advantage"]=binned["bin"].map(lambda x:round(float(x.mid),2));st.line_chart(binned.set_index("Win-rate advantage")[["win_rate"]].rename(columns={"win_rate":"Observed win rate"}))
     st.caption("The pattern is descriptive, not causal: record advantage is related to many other differences between fighters.")
     with st.expander("Missingness and data-quality notes"):
         st.markdown("**Model features with missing values.** Height, reach, and age come from the biography file, while takedown defense is missing when earlier opponents never attempted a takedown.")
