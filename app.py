@@ -1,6 +1,7 @@
 """Octagon Analytics: interactive final-project website for DATA 3301."""
 from __future__ import annotations
 import os
+from pathlib import Path
 import altair as alt
 import pandas as pd
 import streamlit as st
@@ -15,6 +16,17 @@ TEAM_MEMBERS = [
     {"name":"David Morfin","email":"dmorfi04@calpoly.edu","focus":"Classification","sections":"Predictive questions, Conclusions"},
 ]
 PROJECT_TITLE = "Octagon Analytics: What Can Historical UFC Data Predict?"
+ROOT = Path(__file__).resolve().parent
+CASE_STUDIES = {
+    "Kasanganay vs. Buckley — October 10, 2020": {
+        "video_path": "assets/videos/kasanganay_vs_buckley_2020-10-10.mp4",
+        "fighter_a": "Impa Kasanganay",
+        "fighter_b": "Joaquin Buckley",
+        "event_date": pd.Timestamp("2020-10-10").date(),
+        "scheduled_rounds": 3,
+        "actual_result": "Joaquin Buckley defeated Impa Kasanganay by KO/TKO in Round 2 (2:03).",
+    },
+}
 st.set_page_config(page_title="Octagon Analytics", page_icon="🥊", layout="wide")
 st.markdown("""<style>.block-container{max-width:1200px;padding-top:2rem}.hero{background:linear-gradient(110deg,#121826,#9b111e);border-radius:20px;color:#fff;padding:2.2rem 2.5rem;margin-bottom:1.4rem}.hero h1{margin:0;font-size:2.35rem}.hero p{opacity:.9;margin:.55rem 0 0}</style>""",unsafe_allow_html=True)
 @st.cache_resource(show_spinner="Preparing pre-fight features and evaluating all five questions...")
@@ -24,6 +36,10 @@ st.sidebar.title("Octagon Analytics")
 page=st.sidebar.radio("Report navigation",["Overview","Data and EDA","Predictive questions","Footage analysis","Matchup predictor","Decisions and conclusion"])
 st.sidebar.caption("DATA 3301 final project - website report")
 def pct(x): return "Not available" if pd.isna(x) else f"{x:.1%}"
+
+@st.cache_data(show_spinner=False)
+def read_case_study_video(path):
+    return Path(path).read_bytes()
 
 def overview():
     st.markdown(f"<div class='hero'><h1>{PROJECT_TITLE}</h1><p>An interactive DATA 3301 report using historical UFC results, fighter biographies, and an exploratory pose-analysis workflow.</p></div>",unsafe_allow_html=True)
@@ -97,10 +113,16 @@ def predictive_questions():
 def matchup_predictor():
     st.title("Interactive matchup predictor");st.caption("All five questions use the selected fighters and only data from before the selected date.")
     names=data["names"].name.tolist();ia=names.index("Islam Makhachev") if "Islam Makhachev" in names else 0;ib=names.index("Charles Oliveira") if "Charles Oliveira" in names else 1
+    selected_case=st.selectbox("Load a verified footage case study",["Custom matchup",*CASE_STUDIES],help="Loads the fighters, date, and scheduled rounds for a featured historical fight.")
+    case=CASE_STUDIES.get(selected_case)
+    if case:
+        ia=names.index(case["fighter_a"]);ib=names.index(case["fighter_b"])
     with st.form("matchup"):
-        left,right,date=st.columns([1,1,.75]);a=left.selectbox("Fighter A",names,index=ia);b=right.selectbox("Fighter B",names,index=ib);event_date=date.date_input("Hypothetical fight date",value=pd.Timestamp.today().date());scheduled_rounds=st.selectbox("Scheduled rounds",[3,5]);st.form_submit_button("Predict matchup",type="primary",use_container_width=True)
+        left,right,date=st.columns([1,1,.75]);a=left.selectbox("Fighter A",names,index=ia);b=right.selectbox("Fighter B",names,index=ib);event_date=date.date_input("Hypothetical fight date",value=case["event_date"] if case else pd.Timestamp.today().date());scheduled_rounds=st.selectbox("Scheduled rounds",[3,5],index=[3,5].index(case["scheduled_rounds"]) if case else 0);st.form_submit_button("Predict matchup",type="primary",use_container_width=True)
     if a==b:st.warning("Choose two different fighters.");return
     prediction=predict_matchup(a,b,event_date,scheduled_rounds);st.subheader(f"{a} vs. {b}")
+    if case:
+        st.info(f"**Historical case-study result:** {case['actual_result']} The trained model is shown for exploration only; it was fit using the full supplied history, including this historical event.")
     model_choice=st.radio("Prediction model",["Logistic regression","Gradient boosting"],horizontal=True,help="The report compares both approaches on a chronological held-out test set. Choose either approach to see all five live probabilities.")
     winner,finish,ko,submission,long=st.tabs(["1. Winner","2. Finish","3. KO/TKO","4. Submission","5. Duration"])
     with winner:
@@ -116,10 +138,25 @@ def matchup_predictor():
 
 def footage_analysis():
     st.title("YOLO pose feasibility study");st.markdown("This page tests whether usable 2D pose information can be extracted from fight video. It is not connected to outcome models because the project does not have a consistently labeled, held-out fight-video dataset.")
-    clip=st.file_uploader("Upload a short fight clip",type=["mp4","mov","avi","mkv"]);c1,c2,c3=st.columns(3);sample=c1.select_slider("Pose samples per second",options=[1,2,3,5],value=2);duration=c2.select_slider("Maximum seconds to analyze",options=[15,30,60,120],value=60);confidence=c3.select_slider("Detection confidence",options=[.3,.4,.5,.6],value=.5)
-    if clip and st.button("Analyze video with YOLO Pose",type="primary"):
+    st.subheader("Featured footage case studies")
+    selected_case=st.selectbox("Choose a featured case",list(CASE_STUDIES),key="footage_case")
+    case=CASE_STUDIES[selected_case];case_path=ROOT/case["video_path"]
+    featured_video=None
+    if case_path.exists():
+        featured_video=read_case_study_video(case_path)
+        st.video(featured_video)
+        st.caption(f"{case['fighter_a']} vs. {case['fighter_b']} — {case['event_date']:%B %d, %Y}. {case['actual_result']}")
+    else:
+        st.warning(f"Add `{case['video_path']}` to the repository to display this featured case study.")
+    st.subheader("Analyze footage")
+    clip=st.file_uploader("Or upload a different short fight clip",type=["mp4","mov","avi","mkv"]);c1,c2,c3=st.columns(3);sample=c1.select_slider("Pose samples per second",options=[1,2,3,5],value=2);duration=c2.select_slider("Maximum seconds to analyze",options=[15,30,60,120],value=60);confidence=c3.select_slider("Detection confidence",options=[.3,.4,.5,.6],value=.5)
+    analyze_featured=st.button("Analyze featured case with YOLO Pose",type="primary",disabled=featured_video is None)
+    analyze_upload=st.button("Analyze uploaded video with YOLO Pose",disabled=clip is None)
+    if analyze_featured or analyze_upload:
+        video_bytes=featured_video if analyze_featured else clip.getvalue()
+        suffix=".mp4" if analyze_featured else os.path.splitext(clip.name)[1]
         try:
-            with st.spinner("Analyzing video..."):st.session_state["pose"]=analyze_fight_video(clip.getvalue(),os.path.splitext(clip.name)[1],sample,duration,confidence);st.session_state["pose_name"]=f"{os.path.splitext(clip.name)[0]}_pose_overlay.mp4"
+            with st.spinner("Analyzing video..."):st.session_state["pose"]=analyze_fight_video(video_bytes,suffix,sample,duration,confidence);st.session_state["pose_name"]=f"{selected_case if analyze_featured else os.path.splitext(clip.name)[0]}_pose_overlay.mp4"
         except Exception as error:st.error(f"Video analysis could not run: {error}")
     result=st.session_state.get("pose")
     if result:
