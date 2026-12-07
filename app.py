@@ -45,9 +45,9 @@ def data_eda():
     st.title("Data and exploratory analysis"); d=data["diagnostics"]; a,b,c,e=st.columns(4)
     a.metric("Raw fight rows",f"{d['Raw fight rows']:,}");b.metric("Completed W/L fights",f"{d['Completed W/L fights retained']:,}");c.metric("Unique fighters",f"{d['Unique fighters']:,}");e.metric("Model cutoff",f"{d['Chronological cutoff']:%b %Y}")
     st.subheader("Provenance and structure")
-    bio_note="Joined using normalized fighter names. Missing numeric biography values are imputed from the training data."
+    bio_note="Joined using stable fighter IDs built from cleaned name plus date of birth. Duplicate names are matched to the correct bio profile from their UFC division. Missing numeric biography values are imputed from the training data."
     if "Test bio missing %" in d and "Train bio missing %" in d:
-        bio_note=("Joined using normalized fighter names. This biography file was scraped in Sep 2023, "
+        bio_note=("Joined using stable fighter IDs built from cleaned name plus date of birth; duplicate names are resolved from their UFC division. This biography file was scraped in Sep 2023, "
                   f"so height, reach, or age are missing for {d['Test bio missing %']:.1f}% of test-period rows "
                   f"versus {d['Train bio missing %']:.1f}% of training rows. Missing values are filled with training medians.")
     sources=pd.DataFrame([["merged_stats_n_scorecards.csv","One completed UFC bout, with red/blue results and in-fight statistics","Historical bout outcomes and detailed statistics","All five outcome targets and lagged career features"],["fighters_raw.csv","One fighter profile","Height, reach, listed weight, stance, DOB",bio_note],["events_raw.csv, odds_raw.csv, SCORECARDS.csv","Event, market, and scorecard records","Supplementary project sources","Retained for exploration; odds excluded from primary prediction"]],columns=["File","Observational unit","Contents","Role in report"])
@@ -61,7 +61,7 @@ def data_eda():
 2. Converted each bout into red- and blue-fighter perspectives. Strings such as `12 of 30` became landed and attempted values; control time became seconds.
 3. Sorted each fighter chronologically. Wins, recent form, and performance averages were shifted one bout backward so same-fight statistics cannot leak into prediction.
 4. {debut_note}
-5. Joined biography data using normalized names. Missing numeric features are imputed using training-set medians and an indicator flag.
+5. Created stable fighter IDs from cleaned name plus date of birth. When a name belongs to multiple UFC fighters, their bout division resolves the correct bio profile. Missing numeric features are imputed using training-set medians and an indicator flag.
 6. Used earliest 80% of event dates for training and newest 20% for testing. Both perspectives of a bout stay in the same period.""")
     st.subheader("Figure 1. Completed UFC bouts by year");st.bar_chart(data["valid"].assign(year=lambda x:x.event_date.dt.year).groupby("year").size())
     st.subheader("Figure 2. Recorded method distribution")
