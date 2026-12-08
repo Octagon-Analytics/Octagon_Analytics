@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from sklearn.compose import ColumnTransformer
-from sklearn.ensemble import GradientBoostingClassifier
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, brier_score_loss, roc_auc_score
@@ -361,14 +361,17 @@ def _make_pipeline(features: list[str], categorical: list[str], kind: str) -> Pi
         ("numeric", numeric_transformer, numeric),
         ("stance", OneHotEncoder(handle_unknown="ignore", sparse_output=False), categorical),
     ])
-    model = (
-        LogisticRegression(C=0.4, max_iter=3000, random_state=42)
-        if kind == "logistic"
-        else GradientBoostingClassifier(
+    if kind == "logistic":
+        model = LogisticRegression(C=0.4, max_iter=3000, random_state=42)
+    elif kind == "forest":
+        model = RandomForestClassifier(
+            n_estimators=300, max_depth=8, min_samples_leaf=20,
+            max_features="sqrt", n_jobs=-1, random_state=42)
+    else:
+        model = GradientBoostingClassifier(
             n_estimators=120, learning_rate=0.035, max_depth=2,
-            min_samples_leaf=18, subsample=0.8, random_state=42,
-        )
-    )
+            min_samples_leaf=18, subsample=0.8, random_state=42)
+    
     return Pipeline([("prep", preprocessor), ("model", model)])
 
 
@@ -393,6 +396,7 @@ def load_artifacts() -> dict:
         fitted = {
             "Logistic regression": _make_pipeline(detail["features"], detail["categorical"], "logistic"),
             "Gradient boosting": _make_pipeline(detail["features"], detail["categorical"], "tree"),
+            "Random forest": _make_pipeline(detail["features"], detail["categorical"], "forest")
         }
         baseline = np.repeat(train["target"].mean(), len(test))
         for name, model in fitted.items():
